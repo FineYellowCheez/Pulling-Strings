@@ -1,0 +1,386 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Pulling Strings</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;touch-action:none}</style></head>
+<body><canvas id="c"></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+let W=800,H=500,FLOOR=470,floorOn=true;
+function fit(){W=c.width=window.innerWidth;H=c.height=window.innerHeight;FLOOR=H-30}
+fit();window.addEventListener('resize',fit);
+let P=[],L=[],fx=[],timers=[],held=null,mx=400,my=250,pmx=400,down=false;
+let bg=0,bgV=0,ch=0,time=0,idle=0,msg='',msgT=0,shake=0,stuff={};
+
+let ac;function beep(f,d=.08,type='sine',v=.08){try{ac=ac||new AudioContext();const o=ac.createOscillator(),n=ac.createGain();
+ o.type=type;o.frequency.value=f;n.gain.value=v;n.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+d);
+ o.connect(n);n.connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}}
+
+const later=(s,fn)=>timers.push({t:time+s*60,fn});
+const say=(t,s=4)=>{msg=t;msgT=s*60};
+function clear(){P=[];L=[];fx=[];timers=[];held=null;stuff.pl=null}
+function begin(n,b=1){clear();stuff={};ch=n;bg=b;bgV=b;floorOn=true;c.style.cursor='grab'}
+function mk(x,y,o){const p={x,y,px:x,py:y};if(o)Object.assign(p,o);P.push(p);return p}
+function link(a,b,o={}){const l={a,b,d:o.d||Math.hypot(a.x-b.x,a.y-b.y),w:o.w||2,col:o.col,max:o.max,cut:false,cuttable:o.cuttable};L.push(l);return l}
+function rope(x1,y1,x2,y2,n,o={}){
+ const r=[],dd=o.d||Math.hypot(x2-x1,y2-y1)/n*(o.slack||1.03);
+ for(let i=0;i<=n;i++){const t=i/n,j=(i>0&&i<n&&!o.still)?(Math.random()-.5)*5:0;
+  r.push(mk(x1+(x2-x1)*t+j,y1+(y2-y1)*t,{g:o.g,nowind:o.still}))}
+ for(let i=0;i<n;i++)link(r[i],r[i+1],{w:o.w,col:o.col,max:o.max,d:dd,cuttable:o.cuttable});
+ if(o.pinTop)r[0].pin=1;return r}
+function spark(x,y,n,col){for(let i=0;i<n;i++)fx.push({x,y,vx:(Math.random()-.5)*10,vy:-Math.random()*8,l:40+Math.random()*30,col,s:2+Math.random()*3})}
+function segDist(px,py,a,b){const dx=b.x-a.x,dy=b.y-a.y;let t=((px-a.x)*dx+(py-a.y)*dy)/(dx*dx+dy*dy||1);t=Math.max(0,Math.min(1,t));return Math.hypot(px-a.x-t*dx,py-a.y-t*dy)}
+function pulled(h,extra){if(held===h&&h.y>h.rest+extra){held=null;shake=6;beep(180,.12,'square',.05);return true}return false}
+
+function step(){
+ for(const p of P){
+  if(p.pin||p===held||p.dead){p.px=p.x;p.py=p.y;continue}
+  const a=p.air||.995,vx=(p.x-p.px)*a,vy=(p.y-p.py)*a;
+  p.px=p.x;p.py=p.y;p.x+=vx;p.y+=vy+(p.g===undefined?.5:p.g);
+  if(!p.nowind&&p.y<FLOOR-20)p.x+=Math.sin(time/70+p.y*.012)*.03}
+ for(let k=0;k<12;k++){
+  for(const l of L){
+   if(l.cut||l.a.dead||l.b.dead)continue;
+   const a=l.a,b=l.b,dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||.001;
+   if(k===0&&l.max&&d>l.d*l.max){l.cut=true;onSnap(l);continue}
+   const wa=(a.pin||a===held)?0:1/(a.m||1),wb=(b.pin||b===held)?0:1/(b.m||1),s=wa+wb;
+   if(!s)continue;const f=(d-l.d)/d;
+   a.x+=dx*f*wa/s;a.y+=dy*f*wa/s;b.x-=dx*f*wb/s;b.y-=dy*f*wb/s}
+  for(const p of P)collide(p)}
+}
+function collide(p){
+ if(p.pin||p.dead||p===held)return;
+ const r=p.r||0,vx=p.x-p.px,vy=p.y-p.py,sp=Math.hypot(vx,vy);
+ if(!p.noWall){
+  if(p.x<r){p.x=r;p.px=p.x+vx*.4;wallHit(p,sp)}
+  else if(p.x>W-r){p.x=W-r;p.px=p.x+vx*.4;wallHit(p,sp)}}
+ if(floorOn&&p.y>FLOOR-r){p.y=FLOOR-r;p.py=p.y+vy*.3;p.px=p.x-vx*.85}
+ if(p.ceil&&p.y<r){p.y=r;p.py=p.y+vy*.2}
+}
+function wallHit(p,sp){
+ if(p.bulb&&!p.broken&&sp>6)breakBulb(p);
+ if(p.bell&&sp>4)ringBell(p)}
+
+function spawnPuller(side,y,targets,done,hint){
+ stuff.pl={side,y,t:0,state:0,targets,done};stuff.hint=hint;say('Something slides in from the side...',4);beep(120,.4,'triangle',.05)}
+function updPuller(){
+ const pl=stuff.pl;if(!pl)return;
+ if(pl.state===0)pl.t=Math.min(pl.t+.6,200);else pl.t-=3.2;
+ pl.cx=pl.side==='L'?pl.t:W-pl.t;pl.cy=pl.y;
+ if(pl.state===0){
+  for(const p of pl.targets){
+   if(p.dead)continue;
+   if(Math.hypot(p.x-pl.cx,p.y-pl.cy)<14){
+    const comp=new Set([p]);let grow=true;
+    while(grow){grow=false;for(const l of L){if(l.cut||l.a.dead||l.b.dead)continue;
+     if(comp.has(l.a)!==comp.has(l.b)){comp.add(l.a);comp.add(l.b);grow=true}}}
+    pl.comp=[...comp];pl.comp.forEach(q=>{q.noWall=true;q.pin=false});
+    pl.state=1;pl.p=p;p.pin=true;p.grabPin=false;
+    if(held&&comp.has(held))held=null;
+    beep(500,.15,'triangle',.07);say('It tugs.',2);break}}}
+ else if(pl.state===1){
+  pl.p.x=pl.cx;pl.p.y=pl.cy;
+  if(pl.comp.every(q=>q.dead||q.x<-40||q.x>W+40)){pl.state=2;pl.done()}}
+}
+function afterPull(next){clear();later(2,()=>{bg=0});later(7,next)}
+function hookIn(delay,side,targets,next,hint){later(delay,()=>spawnPuller(side,FLOOR-90,targets,()=>afterPull(next),hint))}
+
+function ch0(){begin(0,0);
+ const r=rope(W/2,0,W/2,150,10,{pinTop:1});stuff.h=r[10];stuff.h.bead=1;stuff.h.rest=150;
+ stuff.hint='Grab the string and pull it down.'}
+function startBulb(){
+ begin(2);
+ const r=rope(W/2,-430,W/2,140,30,{});
+ r[0].bulb=1;r[0].r=17;r[0].m=4;r[0].nb=r[1];r[30].bead=1;
+ stuff.broken=false;stuff.chain=r;stuff.hint='Grab the chain. Swing the bulb into a wall.';
+ shake=10;beep(90,.3,'sawtooth',.05);say('Something came with it.',4)}
+function breakBulb(p){
+ p.broken=true;p.r=8;stuff.broken=true;shake=14;beep(900,.2,'square',.07);beep(1400,.1,'square',.05);
+ spark(p.x,p.y,35,'#ffe9a0');
+ const dir=p.x<W/2?1:-1;
+ const f=rope(p.x,p.y,p.x+dir*70,p.y-30,10,{col:'#c90',w:1});f.forEach(q=>{q.px=q.x-dir*3;q.py=q.y+3});
+ say('The little wire fell out. It is a string too.',5);
+ hookIn(9,'L',stuff.chain,startPlain,'Thread the chain through the hook.')}
+
+function startPlain(){
+ begin(3);
+ const r=rope(W/2,0,W/2,150,10,{pinTop:1});stuff.h=r[10];stuff.h.bead=1;stuff.h.rest=150;
+ stuff.hint='It is just a string. Pull it.';say('A normal string. Surely nothing happens.',4)}
+
+function startBalloon(){
+ begin(4);
+ const r=rope(W/2,-330,W/2,150,26,{g:.02,w:1.5});
+ const b=r[0];Object.assign(b,{g:-1,r:26,balloon:1,ceil:1,air:.99});
+ r.forEach(p=>{if(!p.balloon)p.air=.99});r[26].bead=1;
+ stuff.r=r;stuff.b=b;
+ stuff.hint='Drag the balloon to the thumbtack on the right wall.';say('This one had a balloon on the end.',4);shake=8}
+function popBalloon(){
+ const b=stuff.b;b.dead=true;if(held===b)held=null;shake=12;beep(1200,.05,'square',.1);spark(b.x,b.y,30,'#e33');
+ stuff.r.forEach(p=>{p.g=.5;delete p.air});say('Pop.',3);
+ hookIn(5,'R',stuff.r,startBell,'Thread the string through the hook.')}
+
+/* ===== bell: ends with the floor dropping away ===== */
+function startBell(){
+ begin(5);
+ const r=rope(W/2,0,W/2,Math.min(440,H-60),14,{pinTop:1}),b=r[14];
+ Object.assign(b,{r:22,m:3,bell:1,nb:r[13]});
+ stuff.rope=r;stuff.rings=0;stuff.hint='Grab the bell and throw it against the walls.';say('A bell. Make it ring.',4)}
+function ringBell(p){
+ const S=stuff;if(time<(p.cd||0)||S.done)return;p.cd=time+25;S.rings++;shake=6;
+ beep(500+S.rings*70,.9,'sine',.12);beep((500+S.rings*70)*2,.5,'sine',.04);spark(p.x,p.y,8,'#e8c030');
+ say('Ding '+S.rings+' / 6',2);
+ if(S.rings>=6){S.done=1;S.rope[0].pin=false;say('The string let go.',3);later(1.5,()=>dropFloor(startSpider))}}
+function dropFloor(next){
+ floorOn=false;held=null;shake=12;beep(80,.6,'sawtooth',.08);say('The floor is gone.',3);
+ P.forEach(p=>{p.pin=false;p.noWall=true;p.nograb=true});
+ later(2.5,()=>afterPull(next))}
+
+/* ===== spider ===== */
+function startSpider(){
+ begin(6);
+ const r=rope(W/2,0,W/2,Math.min(400,H-100),14,{pinTop:1}),sp=r[14];
+ Object.assign(sp,{r:12,m:2,spider:1});
+ stuff.rope=r;stuff.sp=sp;stuff.n=0;stuff.cocoons=[];
+ stuff.flies=[[-230,260],[240,200],[-150,110],[160,330]].map(([x,y],i)=>({x:W/2+x,y:Math.min(y,H-170),ph:i*1.7}));
+ stuff.hint='Drag the spider into the flies.';say('A hungry one.',4)}
+
+/* ===== fishing: ends with the big fish taking the line ===== */
+function startFish(){
+ begin(7);stuff.water=true;const wy=stuff.wy=Math.round(H*.5);
+ const len=H-40,r=rope(W/2,0,W/2,len,20,{pinTop:1,d:len/20*1.13,w:1.5}),h=r[20];
+ Object.assign(h,{r:6,hook:1,m:1.5});
+ stuff.rope=r;stuff.hook=h;stuff.n=0;stuff.hooked=false;
+ stuff.fish=[0,1,2,3,4,5].map(i=>({x:100+i*(W-200)/5,y:wy+50+(i%3)*45,dir:i%2?1:-1,sp:.6+Math.random()*.6,ph:i,col:['#f93','#fc3','#6c9'][i%3]}));
+ stuff.hint='Hook a fish, then lift it out of the water.';say('Something is in the water.',4)}
+
+function startPuppet(){
+ begin(8);stuff.dance=0;stuff.n=0;const cx=W/2;
+ const C=mk(cx,40,{pin:1,grabPin:1,bar:1});stuff.C=C;
+ const M=(x,y,o)=>mk(x,y,Object.assign({r:3,air:.98},o||{}));
+ const hd=M(cx,190,{r:14,head:1}),nk=M(cx,215),hp=M(cx,280),hl=M(cx-35,255),hr=M(cx+35,255),fl=M(cx-15,340),fr=M(cx+15,340);
+ [[hd,nk],[nk,hp],[nk,hl],[nk,hr],[hp,fl],[hp,fr]].forEach(([a,b])=>link(a,b,{w:4}));
+ stuff.pup=[hd,nk,hp,hl,hr,fl,fr];
+ stuff.strs=[hd,hl,hr,fl,fr].map(t=>{const n=8,pts=[C];
+  for(let i=1;i<n;i++)pts.push(mk(C.x+(t.x-C.x)*i/n,C.y+(t.y-C.y)*i/n,{g:.1}));
+  pts.push(t);const ls=[];for(let i=0;i<n;i++)ls.push(link(pts[i],pts[i+1],{w:1.2,cuttable:1}));return ls});
+ stuff.hint='Drag the bar at the top around.';say('Someone left a puppet. Move the bar.',4)}
+function tryCut(){
+ if(ch!==8||stuff.collapsed)return;
+ for(const s of stuff.strs)for(const l of s){
+  if(!l.cut&&segDist(mx,my,l.a,l.b)<9){l.cut=true;beep(1500,.04,'square',.04);spark(mx,my,4,'#888')}}
+ if(stuff.strs.every(s=>s.some(l=>l.cut))){
+  stuff.collapsed=true;say('Nobody is pulling now.',4);stuff.hint='';
+  hookIn(6,'R',stuff.pup,startHarp,'Drag the puppet into the hook.')}}
+
+function startHarp(){
+ begin(9);const S=stuff;S.xs=[];S.strs=[];S.links=[];S.cd=[];S.y0=90;S.y1=FLOOR-50;
+ S.notes=[262,294,330,392,440,523];S.song=[0,1,2,4,2,5,4,2,1,0];S.k=0;
+ for(let i=0;i<6;i++){
+  const x=W/2+(i-2.5)*108,s0=L.length,r=rope(x,S.y0,x,S.y1,12,{g:0,w:1.5,still:1,slack:1});
+  r[0].pin=1;r[12].pin=1;r.forEach(p=>{p.hx=x;p.air=.985;p.nograb=true});
+  S.xs.push(x);S.strs.push(r);S.links.push(L.slice(s0));S.cd.push(0)}
+ S.hint='Sweep the mouse across the strings. Follow the gold one.';say('Strings that were made to be touched.',4)}
+function pluck(i,d){
+ const S=stuff;if(time<S.cd[i])return;S.cd[i]=time+10;
+ S.strs[i].forEach((p,k)=>{if(!p.pin){const o=d*20*Math.sin(Math.PI*k/12);p.x+=o;p.px+=o}});
+ beep(S.notes[i],.8,'triangle',.12);
+ if(!S.done&&i===S.song[S.k]){S.k++;if(S.k===S.song.length){S.done=1;say('That was lovely.',4);
+  later(2,()=>{S.strs.forEach(r=>r.forEach(p=>{p.pin=false;p.g=.5;p.air=.995;p.nograb=false;p.nowind=false;delete p.hx}));say('The strings let go.',3)});
+  hookIn(5,'L',P.slice(),startSnap,'Thread a string through the hook.')}}}
+function harpMove(){const S=stuff;if(!S.xs||S.done)return;S.xs.forEach((sx,i)=>{if((pmx-sx)*(mx-sx)<0&&my>S.y0&&my<S.y1)pluck(i,mx>pmx?1:-1)})}
+
+function startSnap(){
+ begin(10);stuff.hint='Grab the string. Pull. Harder.';
+ const n=32,x0=W/2-350,seg=700/n,pts=[mk(x0,150,{pin:1,nail:1})];
+ for(let i=1;i<n;i++)pts.push(mk(x0+700*i/n,150,{g:.5}));
+ pts.push(mk(x0+700,150,{pin:1,nail:1}));
+ for(let i=0;i<n;i++)link(pts[i],pts[i+1],{d:seg*1.04,max:1.25});
+ stuff.pts=pts;say('A string between two nails.',4)}
+function onSnap(l){
+ const S=stuff;if(ch!==10||S.snapped)return;S.snapped=1;shake=16;beep(2000,.05,'square',.1);
+ say('Snap. Even strings have limits.',5);
+ later(3,()=>S.pts.forEach(p=>{p.pin=false;p.nail=false}));
+ hookIn(5,'R',S.pts,startArt,'Thread a piece of string through the hook.')}
+
+function startArt(){
+ begin(11);const N=[],R=Math.min(170,H*.34),cy=H*.5+10;
+ for(let i=0;i<5;i++){const a=-Math.PI/2+i*2*Math.PI/5;N.push({x:W/2+R*Math.cos(a),y:cy+R*Math.sin(a)})}
+ stuff.N=N;stuff.cy=cy;stuff.order=[0,2,4,1,3,0];stuff.i=0;stuff.prev=null;newSeg();
+ stuff.hint='Drag the end of the string to the glowing nail.';say('Five nails. One string.',4)}
+function newSeg(){
+ const S=stuff,a=S.N[S.order[S.i]],b=S.N[S.order[S.i+1]],n=14,len=Math.hypot(a.x-b.x,a.y-b.y)*1.25;
+ const r=rope(a.x,a.y,a.x,a.y+30,n,{d:len/n});r[0].pin=1;r[0].nograb=true;r[n].bead=1;
+ if(S.prev)link(S.prev[S.prev.length-1],r[0],{d:1});
+ if(!S.first)S.first=r[0];
+ S.r=r;S.end=r[n]}
+function artUpdate(){
+ const S=stuff;if(S.done||!S.r)return;
+ const a=S.N[S.order[S.i]],b=S.N[S.order[S.i+1]],e=S.end;
+ if(Math.hypot(e.x-b.x,e.y-b.y)<20){
+  const n=S.r.length-1;
+  S.r.forEach((p,k)=>{const t=k/n;p.x=p.px=a.x+(b.x-a.x)*t;p.y=p.py=a.y+(b.y-a.y)*t;p.pin=1;p.nograb=true});
+  e.bead=0;if(held)held=null;S.i++;S.prev=S.r;beep(300+S.i*110,.25,'triangle',.1);
+  if(S.i>=5){
+   link(e,S.first,{d:1});S.done=1;L.forEach(l=>{l.col='#e9a000';l.w=3});
+   say('A star.',4);spark(W/2,S.cy,40,'#e9a000');shake=8;
+   later(3,()=>{S.fall=1;P.forEach(p=>{p.pin=false;p.nograb=false;p.g=.5;p.air=.995})});
+   hookIn(6,'L',P.slice(),startFinale,'Thread the star through the hook.')}
+  else newSeg()}}
+
+const LINES=['Every string you pull is attached to something.','The bulb never wanted to break.','The balloon never wanted to pop.',
+ 'The bell only rang because you threw it.','The spider only wanted to eat.','The fish never saw the hook.','The puppet never asked to dance.',
+ 'The harp played what you wanted.','The string never asked to snap.','You tied a star out of string.','So who is pulling yours?','Look up.'];
+function startFinale(){
+ begin(12);stuff.n=0;stuff.hs=[];stuff.tops=[];stuff.hint='Pull the strings.';
+ for(let i=0;i<LINES.length;i++){
+  const x=(i+.5)*W/LINES.length,len=100+(i*37%80),r=rope(x,0,x,len,8,{pinTop:1});
+  const h=r[8];h.bead=1;h.rest=len;stuff.hs.push(h);stuff.tops.push(r[0])}
+ say('There are more strings.',4)}
+function endScene(){begin(13,0);c.style.cursor='none';
+ later(2,()=>say('You have been pulling strings this whole time.',5));
+ later(9,()=>stuff.end=1);later(13,()=>stuff.canRestart=1)}
+
+function upd(){
+ const S=stuff;
+ if(ch===0&&pulled(S.h,70)){bg=1;ch=1;S.hint='Pull it again.';say('Light. Pull it again?',4);beep(660,.2)}
+ else if(ch===1&&pulled(S.h,70))startBulb();
+ else if(ch===3&&pulled(S.h,70))startBalloon();
+ else if(ch===4&&!S.b.dead){const b=S.b,tx=W-6,ty=H*.46;S.tack={x:tx,y:ty};if(Math.hypot(b.x-tx,b.y-ty)<b.r+4)popBalloon()}
+ else if(ch===6){
+  for(const f of S.flies){if(f.dead)continue;
+   f.cx=f.x+Math.sin(time/25+f.ph)*35;f.cy=f.y+Math.cos(time/31+f.ph)*25;
+   if(Math.hypot(f.cx-S.sp.x,f.cy-S.sp.y)<26){f.dead=true;S.cocoons.push({x:f.cx,y:f.cy});S.n++;beep(250+S.n*80,.12,'triangle');spark(f.cx,f.cy,10,'#999');say(S.n+' / 4',2)}}
+  if(S.n===4&&!S.done){S.done=1;S.rope[0].pin=false;say('Full. It lets go.',3);hookIn(4,'R',S.rope,startFish,'Thread the spider string through the hook.')}}
+ else if(ch===7){
+  for(const p of P)p.air=(p.y>S.wy)?.93:.995;
+  for(const f of S.fish){
+   if(f.caught||f.gone)continue;
+   f.x+=f.dir*f.sp;if(f.x>W+40)f.x=-40;if(f.x<-40)f.x=W+40;f.yy=f.y+Math.sin(time/30+f.ph)*10;
+   if(S.n<3&&!S.hooked&&Math.hypot(f.x-S.hook.x,f.yy-S.hook.y)<24){
+    f.caught=true;S.hooked=true;const q=mk(f.x,f.yy,{fish:1,r:8,m:1.5,dir:f.dir,col:f.col});link(S.hook,q,{d:22,w:2});f.p=q;beep(400,.1)}}
+  for(const f of S.fish)if(f.caught&&!f.gone&&f.p.y<S.wy-35){
+   f.gone=true;f.p.dead=true;S.hooked=false;S.n++;spark(f.p.x,f.p.y,16,'#f93');beep(700,.1);say('Fish '+S.n+' / 3',2);
+   if(S.n===3)later(2,()=>{say('Something bigger is down there.',4);S.big={x:W+150,y:Math.min(S.wy+140,FLOOR-70)};S.hint='Hook the big one.'})}
+  if(S.big&&!S.dragging){
+   S.big.x-=1.3;if(S.big.x<-200)S.big.x=W+250;
+   if(Math.hypot(S.big.x-S.hook.x,S.big.y-S.hook.y)<55){
+    S.dragging=true;S.rope[0].pin=false;S.hook.pin=true;S.rope.forEach(p=>p.noWall=true);held=null;say('It took the line.',3);shake=10;beep(100,.5,'sawtooth',.08)}}
+  if(S.dragging){
+   S.big.x-=4;S.hook.x=S.big.x;S.hook.y=S.big.y;
+   if(!S.leaving&&S.rope.every(p=>p.x<-40)){S.leaving=true;afterPull(startPuppet)}}}
+ else if(ch===8){
+  if(S.C&&!S.danced&&S.dance>2500){S.danced=1;say('It dances. Who is the puppet?',4);
+   later(5,()=>{if(!S.collapsed)say('Cut the strings. Swipe across them.',5)});S.hint='Swipe across the strings to cut them.'}}
+ else if(ch===9){
+  for(const p of P)if(p.hx!==undefined&&!p.pin)p.px-=(p.hx-p.x)*.05;
+  S.links.forEach((ls,i)=>ls.forEach(l=>{l.col=(!S.done&&i===S.song[S.k])?'#e9a000':null;l.w=(!S.done&&i===S.song[S.k])?2.5:1.5}))}
+ else if(ch===11)artUpdate();
+ else if(ch===12){
+  for(const h of S.hs)if(!h.used&&pulled(h,55)){
+   h.used=true;h.bead=0;beep(300+S.n*50,.2,'triangle',.07);say(LINES[S.n],6);S.n++;
+   if(S.n===LINES.length){later(5,()=>S.rise=true);later(10,endScene)}}
+  if(S.rise)S.tops.forEach(p=>{p.y-=2.5})}
+}
+function tick(){
+ time++;idle++;
+ for(const t of timers.slice()){if(time>=t.t){const i=timers.indexOf(t);if(i>=0)timers.splice(i,1);t.fn()}}
+ if(held){
+  if(held===stuff.C)stuff.dance+=Math.hypot(mx-held.x,my-held.y);
+  held.x=Math.max(0,Math.min(W,mx));held.y=Math.max(8,Math.min(FLOOR,my));
+  if(held.dead)held=null}
+ upd();updPuller();step();
+ for(const f of fx){f.x+=f.vx;f.y+=f.vy;f.vy+=.4;f.l--}fx=fx.filter(f=>f.l>0);
+ bgV+=(bg-bgV)*.2;shake*=.9;if(msgT>0)msgT--;
+ if(idle>900&&stuff.hint&&msgT<=0){say(stuff.hint,5);idle=0}
+}
+
+function drawBulb(p){
+ const n=p.nb,a=n?Math.atan2(n.y-p.y,n.x-p.x):Math.PI/2;
+ g.save();g.translate(p.x,p.y);g.rotate(a);g.strokeStyle='#666';g.lineWidth=2;
+ if(!p.broken){g.fillStyle='rgba(255,236,150,.95)';g.beginPath();g.arc(0,0,17,0,7);g.fill();g.stroke()}
+ else{g.beginPath();g.arc(0,0,17,-2.3,2.3);g.stroke()}
+ g.fillStyle='#888';g.fillRect(14,-7,11,14);g.restore()}
+function drawBell(p){
+ const n=p.nb,a=Math.atan2(n.y-p.y,n.x-p.x)-Math.PI/2;
+ g.save();g.translate(p.x,p.y);g.rotate(a);g.fillStyle='#d4a82a';g.strokeStyle='#8a6a10';g.lineWidth=2;
+ g.beginPath();g.arc(0,2,16,Math.PI,0);g.lineTo(23,16);g.lineTo(-23,16);g.closePath();g.fill();g.stroke();
+ g.fillStyle='#6a4a08';g.beginPath();g.arc(0,19,5,0,7);g.fill();g.restore()}
+function drawBalloon(p){
+ g.fillStyle='#e33';g.beginPath();g.ellipse(p.x,p.y-4,24,28,0,0,7);g.fill();
+ g.fillStyle='rgba(255,255,255,.4)';g.beginPath();g.ellipse(p.x-8,p.y-14,5,9,.5,0,7);g.fill();
+ g.fillStyle='#e33';g.beginPath();g.moveTo(p.x,p.y+22);g.lineTo(p.x-5,p.y+31);g.lineTo(p.x+5,p.y+31);g.fill()}
+function drawSpider(x,y,s){
+ g.strokeStyle='#222';g.lineWidth=2;
+ for(let i=0;i<4;i++){const a=.5+i*.45;for(const d of[-1,1]){g.beginPath();g.moveTo(x,y);g.lineTo(x+d*s*1.3*Math.cos(a-.6),y+s*1.2*Math.sin(a)-s*.3);g.lineTo(x+d*s*2.1*Math.cos(a-.3),y+s*1.6*Math.sin(a)+s*.5);g.stroke()}}
+ g.fillStyle='#222';g.beginPath();g.arc(x,y,s*.8,0,7);g.fill();g.beginPath();g.arc(x,y-s*.9,s*.5,0,7);g.fill();
+ g.fillStyle='#c22';g.fillRect(x-2,y-.3*s,4,4)}
+function drawFish(x,y,dir,col,s=1){
+ g.save();g.translate(x,y);g.scale(dir*s,s);g.fillStyle=col;
+ g.beginPath();g.ellipse(0,0,16,8,0,0,7);g.fill();
+ g.beginPath();g.moveTo(-12,0);g.lineTo(-24,-9);g.lineTo(-24,9);g.fill();
+ g.fillStyle='#000';g.beginPath();g.arc(8,-2,1.8,0,7);g.fill();g.restore()}
+function draw(){
+ const v=Math.round(bgV*255);g.setTransform(1,0,0,1,0,0);g.fillStyle=`rgb(${v},${v},${v})`;g.fillRect(0,0,W,H);
+ const ink=bgV>.5?'#222':'#ccc',S=stuff;
+ g.save();if(shake>.3)g.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+ if(ch<13){
+  if(floorOn){g.fillStyle=bgV>.5?'#ddd':'#222';g.fillRect(0,FLOOR,W,H-FLOOR)}
+  if(ch===4&&S.tack){const t=S.tack;g.fillStyle='#888';g.beginPath();g.moveTo(t.x+6,t.y-8);g.lineTo(t.x+6,t.y+8);g.lineTo(t.x-14,t.y);g.fill()}
+  if(ch===6){
+   for(const k of S.cocoons){g.strokeStyle='#aaa';g.lineWidth=1;g.beginPath();g.moveTo(k.x,0);g.lineTo(k.x,k.y);g.stroke();g.fillStyle='#eee';g.strokeStyle='#999';g.beginPath();g.ellipse(k.x,k.y,7,12,0,0,7);g.fill();g.stroke()}
+   for(const f of S.flies){if(f.dead)continue;g.fillStyle='#333';g.beginPath();g.arc(f.cx||f.x,f.cy||f.y,3,0,7);g.fill();g.strokeStyle='rgba(120,120,120,.6)';g.beginPath();g.ellipse((f.cx||f.x)-3,(f.cy||f.y)-3,4,2,.5,0,7);g.ellipse((f.cx||f.x)+3,(f.cy||f.y)-3,4,2,-.5,0,7);g.stroke()}}
+  if(ch===7){
+   for(const f of S.fish)if(!f.caught)drawFish(f.x,f.yy||f.y,f.dir,f.col);
+   if(S.big)drawFish(S.big.x,S.big.y,-1,'#234',4)}
+  if(ch===11&&!S.fall){
+   S.N.forEach(n=>{g.fillStyle=S.done?'#e9a000':ink;g.beginPath();g.arc(n.x,n.y,8,0,7);g.fill()});
+   if(!S.done){const t=S.N[S.order[S.i+1]];g.strokeStyle='#e9a000';g.lineWidth=3;g.beginPath();g.arc(t.x,t.y,14+Math.sin(time/8)*4,0,7);g.stroke()}}
+  g.lineCap='round';
+  for(const l of L){if(l.cut||l.a.dead||l.b.dead)continue;
+   g.strokeStyle=l.col||ink;g.lineWidth=l.w;g.beginPath();g.moveTo(l.a.x,l.a.y);g.lineTo(l.b.x,l.b.y);g.stroke()}
+  for(const p of P){if(p.dead)continue;
+   if(p.bulb)drawBulb(p);
+   if(p.bell)drawBell(p);
+   if(p.balloon)drawBalloon(p);
+   if(p.spider)drawSpider(p.x,p.y,12);
+   if(p.fish)drawFish(p.x,p.y,p.dir,p.col);
+   if(p.hook){g.strokeStyle='#666';g.lineWidth=3;g.beginPath();g.arc(p.x,p.y+4,7,-.3,Math.PI+.3);g.stroke()}
+   if(p.head){g.strokeStyle=ink;g.lineWidth=3;g.fillStyle=bgV>.5?'#fff':'#000';g.beginPath();g.arc(p.x,p.y,14,0,7);g.fill();g.stroke()}
+   if(p.bead){g.fillStyle=ink;g.beginPath();g.arc(p.x,p.y,5,0,7);g.fill()}
+   if(p.nail){g.fillStyle='#888';g.beginPath();g.arc(p.x,p.y,7,0,7);g.fill()}
+   if(p.bar){g.fillStyle='#753';g.fillRect(p.x-30,p.y-4,60,8)}}
+  if(S.water){g.fillStyle='rgba(70,140,220,.35)';g.fillRect(0,S.wy,W,H-S.wy);g.fillStyle='rgba(255,255,255,.5)';g.fillRect(0,S.wy-1,W,2)}
+  const pl=S.pl;
+  if(pl&&pl.cx!==undefined){
+   g.strokeStyle='#777';g.lineWidth=6;g.beginPath();g.moveTo(pl.side==='L'?-5:W+5,pl.cy);g.lineTo(pl.cx,pl.cy);g.stroke();
+   g.strokeStyle='#555';g.lineWidth=4;g.beginPath();g.arc(pl.cx,pl.cy,12,0,7);g.stroke()}
+  for(const f of fx){g.globalAlpha=Math.min(1,f.l/30);g.fillStyle=f.col;g.fillRect(f.x,f.y,f.s,f.s)}g.globalAlpha=1;
+  c.style.cursor=held?'grabbing':'grab';
+ }else{
+  g.strokeStyle='#ddd';g.lineWidth=1.5;g.beginPath();g.moveTo(mx,my);
+  g.bezierCurveTo(mx+Math.sin(time/40)*30,my*.6,mx-Math.sin(time/50)*30,my*.3,mx+Math.sin(time/60)*10,-10);g.stroke();
+  g.fillStyle='#ddd';g.beginPath();g.arc(mx,my,4,0,7);g.fill();
+  g.textAlign='center';
+  if(S.end){g.font='bold 48px Georgia';g.fillText('PULLING STRINGS',W/2,H/2);g.font='18px Georgia';g.fillText('the end',W/2,H/2+34)}
+  if(S.canRestart){g.font='16px Georgia';g.fillText('click to begin again',W/2,H-40)}
+ }
+ g.restore();
+ if(msgT>0){
+  g.globalAlpha=Math.min(1,msgT/30);g.fillStyle=bgV>.5?'#555':'#999';g.font='italic 20px Georgia';g.textAlign='center';
+  g.fillText(msg,W/2,ch===13?H/2-80:H-8);g.globalAlpha=1}
+}
+
+function pos(e){const b=c.getBoundingClientRect();mx=(e.clientX-b.left)*W/b.width;my=(e.clientY-b.top)*H/b.height}
+c.addEventListener('pointerdown',e=>{
+ pos(e);pmx=mx;c.setPointerCapture(e.pointerId);down=true;idle=0;
+ if(ch===13){if(stuff.canRestart){ch0()}return}
+ let best=null,bd=26;
+ for(const p of P){if(p.dead||p.nograb||(p.pin&&!p.grabPin))continue;const d=Math.hypot(p.x-mx,p.y-my);if(d<bd){bd=d;best=p}}
+ if(best)held=best;else tryCut()});
+c.addEventListener('pointermove',e=>{pos(e);if(down&&!held)tryCut();if(ch===9&&!held)harpMove();pmx=mx});
+const up=()=>{down=false;held=null};
+c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up);
+
+const SEQ={0:ch0,2:startBulb,3:startPlain,4:startBalloon,5:startBell,6:startSpider,7:startFish,8:startPuppet,9:startHarp,10:startSnap,11:startArt,12:startFinale};
+(SEQ[+location.hash.slice(1)]||ch0)();
+let last=performance.now(),acc=0;
+(function frame(t){acc+=Math.min(100,t-last);last=t;while(acc>=16.67){tick();acc-=16.67}draw();requestAnimationFrame(frame)})(last);
+</script></body></html>
