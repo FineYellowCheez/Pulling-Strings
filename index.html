@@ -83,6 +83,12 @@ function updPuller(){
 function afterPull(next){clear();later(2,()=>{bg=0});later(7,next)}
 function hookIn(delay,side,targets,next,hint){later(delay,()=>spawnPuller(side,FLOOR-90,targets,()=>afterPull(next),hint))}
 
+/* the floor vanishes and everything falls away, then the usual white / black / white */
+function dropFloor(next){
+ floorOn=false;held=null;shake=12;beep(80,.6,'sawtooth',.08);say('The floor is gone.',3);
+ P.forEach(p=>{p.pin=false;p.nail=false;p.noWall=true;p.nograb=true;delete p.hx;if(p.g===0)p.g=.5;p.air=.995});
+ later(2.5,()=>afterPull(next))}
+
 function ch0(){begin(0,0);
  const r=rope(W/2,0,W/2,150,10,{pinTop:1});stuff.h=r[10];stuff.h.bead=1;stuff.h.rest=150;
  stuff.hint='Grab the string and pull it down.'}
@@ -117,7 +123,6 @@ function popBalloon(){
  stuff.r.forEach(p=>{p.g=.5;delete p.air});say('Pop.',3);
  hookIn(5,'R',stuff.r,startBell,'Thread the string through the hook.')}
 
-/* ===== bell: ends with the floor dropping away ===== */
 function startBell(){
  begin(5);
  const r=rope(W/2,0,W/2,Math.min(440,H-60),14,{pinTop:1}),b=r[14];
@@ -128,12 +133,7 @@ function ringBell(p){
  beep(500+S.rings*70,.9,'sine',.12);beep((500+S.rings*70)*2,.5,'sine',.04);spark(p.x,p.y,8,'#e8c030');
  say('Ding '+S.rings+' / 6',2);
  if(S.rings>=6){S.done=1;S.rope[0].pin=false;say('The string let go.',3);later(1.5,()=>dropFloor(startSpider))}}
-function dropFloor(next){
- floorOn=false;held=null;shake=12;beep(80,.6,'sawtooth',.08);say('The floor is gone.',3);
- P.forEach(p=>{p.pin=false;p.noWall=true;p.nograb=true});
- later(2.5,()=>afterPull(next))}
 
-/* ===== spider ===== */
 function startSpider(){
  begin(6);
  const r=rope(W/2,0,W/2,Math.min(400,H-100),14,{pinTop:1}),sp=r[14];
@@ -142,7 +142,6 @@ function startSpider(){
  stuff.flies=[[-230,260],[240,200],[-150,110],[160,330]].map(([x,y],i)=>({x:W/2+x,y:Math.min(y,H-170),ph:i*1.7}));
  stuff.hint='Drag the spider into the flies.';say('A hungry one.',4)}
 
-/* ===== fishing: ends with the big fish taking the line ===== */
 function startFish(){
  begin(7);stuff.water=true;const wy=stuff.wy=Math.round(H*.5);
  const len=H-40,r=rope(W/2,0,W/2,len,20,{pinTop:1,d:len/20*1.13,w:1.5}),h=r[20];
@@ -170,6 +169,7 @@ function tryCut(){
   stuff.collapsed=true;say('Nobody is pulling now.',4);stuff.hint='';
   hookIn(6,'R',stuff.pup,startHarp,'Drag the puppet into the hook.')}}
 
+/* ===== harp: ends with the floor dropping away ===== */
 function startHarp(){
  begin(9);const S=stuff;S.xs=[];S.strs=[];S.links=[];S.cd=[];S.y0=90;S.y1=FLOOR-50;
  S.notes=[262,294,330,392,440,523];S.song=[0,1,2,4,2,5,4,2,1,0];S.k=0;
@@ -183,10 +183,10 @@ function pluck(i,d){
  S.strs[i].forEach((p,k)=>{if(!p.pin){const o=d*20*Math.sin(Math.PI*k/12);p.x+=o;p.px+=o}});
  beep(S.notes[i],.8,'triangle',.12);
  if(!S.done&&i===S.song[S.k]){S.k++;if(S.k===S.song.length){S.done=1;say('That was lovely.',4);
-  later(2,()=>{S.strs.forEach(r=>r.forEach(p=>{p.pin=false;p.g=.5;p.air=.995;p.nograb=false;p.nowind=false;delete p.hx}));say('The strings let go.',3)});
-  hookIn(5,'L',P.slice(),startSnap,'Thread a string through the hook.')}}}
+  later(2.5,()=>dropFloor(startSnap))}}}
 function harpMove(){const S=stuff;if(!S.xs||S.done)return;S.xs.forEach((sx,i)=>{if((pmx-sx)*(mx-sx)<0&&my>S.y0&&my<S.y1)pluck(i,mx>pmx?1:-1)})}
 
+/* ===== snap: ends with the floor dropping away ===== */
 function startSnap(){
  begin(10);stuff.hint='Grab the string. Pull. Harder.';
  const n=32,x0=W/2-350,seg=700/n,pts=[mk(x0,150,{pin:1,nail:1})];
@@ -197,8 +197,7 @@ function startSnap(){
 function onSnap(l){
  const S=stuff;if(ch!==10||S.snapped)return;S.snapped=1;shake=16;beep(2000,.05,'square',.1);
  say('Snap. Even strings have limits.',5);
- later(3,()=>S.pts.forEach(p=>{p.pin=false;p.nail=false}));
- hookIn(5,'R',S.pts,startArt,'Thread a piece of string through the hook.')}
+ later(3,()=>dropFloor(startArt))}
 
 function startArt(){
  begin(11);const N=[],R=Math.min(170,H*.34),cy=H*.5+10;
