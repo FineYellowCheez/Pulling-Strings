@@ -238,7 +238,6 @@ function artUpdate(){
    hookIn(6,'L',P.slice(),startYarn,'Thread the star through the hook.')}
   else newSeg()}}
 
-/* ===== 12: ball of yarn ===== */
 function startYarn(){
  begin(12);const S=stuff,y=FLOOR-28;
  const r=rope(40,y,130,y,6,{d:14,col:'#d33',w:2.5});
@@ -260,7 +259,6 @@ function yarnUpdate(){
   later(2,()=>{S.r[0].pin=false;S.r[0].nail=false});
   hookIn(5,'R',P.slice(),startCloth,'Thread the yarn through the hook.')}}
 
-/* ===== 13: clothesline ===== */
 const CCOL=['#e55','#58d','#5b5','#eb4','#b6d','#4bb'];
 function startCloth(){
  begin(13);const S=stuff,n=30,y=140;
@@ -274,56 +272,34 @@ function startCloth(){
  later(2,()=>S.cl.forEach(l=>l.max=1.4));
  S.hint='Grab the line and shake the laundry off.';say('Laundry day.',4)}
 
-/* ===== 14: pulley (a real rope over a real wheel) ===== */
+/* ===== pulley: a real rope over a real wheel; the crate stays put until you pull ===== */
 function startPulley(){
  begin(14);const S=stuff,cx=W/2,wy=70,R=28,rr=R+2;
- S.wheel={x:cx,y:wy,r:R};S.goal=wy+105;
- const yA=FLOOR-24,yB=wy+90,path=[];
+ S.wheel={x:cx,y:wy,r:R};S.goal=wy+105;S.yA=FLOOR-22;S.restY=wy+90;
+ const yA=S.yA,yB=S.restY,path=[];
  for(let y=yB;y>=wy;y-=1)path.push([cx+rr,y]);
  for(let a=0;a>=-Math.PI;a-=.01)path.push([cx+rr*Math.cos(a),wy+rr*Math.sin(a)]);
  for(let y=wy;y<=yA;y+=1)path.push([cx-rr,y]);
  const pts=[path[0]];let acc=0;
  for(let i=1;i<path.length;i++){acc+=Math.hypot(path[i][0]-path[i-1][0],path[i][1]-path[i-1][1]);if(acc>=14){pts.push(path[i]);acc=0}}
  pts.push([cx-rr,yA]);
- const r=pts.map(([x,y])=>mk(x,y,{g:.3,air:.99}));
+ const r=pts.map(([x,y])=>mk(x,y,{g:.1,air:.98,nowind:true}));
  for(let i=0;i<r.length-1;i++)link(r[i],r[i+1],{w:2.5});
- r[0].bead=1;
- const A=r[r.length-1];Object.assign(A,{r:22,m:3,g:1.2,crate:1,nograb:1});
- S.rope=r;S.A=A;S.B=r[0];
+ const B=r[0];Object.assign(B,{bead:1,g:.5});
+ const A=r[r.length-1];Object.assign(A,{r:22,m:3,g:1.2,crate:1,nograb:1,pin:1});
+ S.ax=A.x;S.rope=r;S.A=A;S.B=B;
  S.hint='Pull the rope down to lift the crate into the dotted square.';say('A crate. And a rope.',4)}
 function pulleyUpdate(){
  const S=stuff;if(S.done)return;
- if(S.A.y<=S.goal){
-  S.done=1;held=null;S.A.g=4;S.A.m=12;shake=8;beep(90,.6,'sawtooth',.1);
+ const A=S.A,B=S.B;
+ if(A.pin){if(held===B&&B.y>S.restY+30)A.pin=false}
+ else if(!held&&A.y>=S.yA-2){A.pin=true;A.x=S.ax;A.y=S.yA;A.px=A.x;A.py=A.y}
+ if(!A.pin&&A.y<=S.goal){
+  S.done=1;held=null;A.g=4;A.m=12;shake=8;beep(90,.6,'sawtooth',.1);
   say('It is getting heavy...',3);
   later(2,()=>{floorOn=false;shake=14;beep(70,.7,'sawtooth',.1);P.forEach(p=>{p.noWall=true;p.nograb=true});say('The floor is gone.',3)});
-  later(6.5,()=>afterPull(startKnot))}}
+  later(6.5,()=>afterPull(startFinale))}}
 
-/* ===== 15: knot ===== */
-function startKnot(){
- begin(15);const S=stuff,D=Math.min(W-200,700),x0=W/2-D/2,y=H*.35,n=24,seg=D/n;
- const r=rope(x0,y,x0+D,y,n,{d:seg,w:2.5,still:1});
- r[0].pin=1;r[n].pin=1;r[0].nail=1;r[n].nail=1;
- const k=r[12];Object.assign(k,{r:14,m:3,nograb:1,knot:1});
- S.rope=r;S.k=k;S.rl=L.slice(0,n);S.loops=[];S.freed=0;
- for(let i=0;i<5;i++){
-  const a=i*2*Math.PI/5,p=mk(k.x+Math.cos(a)*26,k.y+Math.sin(a)*26,{g:.1,loop:1});
-  const l=link(k,p,{d:26,w:3});S.loops.push({p,l,freed:false})}
- S.hint='Pull the loops of the knot away from its center.';say('A knot. A tight one.',4)}
-function knotUpdate(){
- const S=stuff;
- for(const lp of S.loops){
-  if(lp.freed)continue;
-  if(Math.hypot(lp.p.x-S.k.x,lp.p.y-S.k.y)>90){
-   lp.freed=true;lp.l.cut=true;lp.p.g=.5;if(held===lp.p)held=null;S.freed++;
-   S.rl.forEach(l=>l.d*=1.06);beep(300+S.freed*90,.15,'triangle',.1);spark(lp.p.x,lp.p.y,8,'#888');shake=3;
-   later(1.5,()=>{lp.p.dead=true})}}
- if(S.freed>=5&&!S.done){
-  S.done=1;S.k.knot=0;say('Untied.',4);
-  later(2,()=>{const r=S.rope;r[0].pin=false;r[r.length-1].pin=false;r[0].nail=false;r[r.length-1].nail=false});
-  hookIn(5,'R',S.rope,startFinale,'Thread the string through the hook.')}}
-
-/* ===== 16: finale ===== */
 const LINES=['Every string you pull is attached to something.','The bulb never wanted to break.','The balloon never wanted to pop.',
  'The bell only rang because you threw it.','The spider only wanted to eat.','The fish never saw the hook.','The puppet never asked to dance.',
  'The harp played what you wanted.','The string never asked to snap.','You tied a star out of string.','So who is pulling yours?','Look up.'];
@@ -334,15 +310,15 @@ function startFinale(){
   const h=r[8];h.bead=1;h.rest=len;stuff.hs.push(h);stuff.tops.push(r[0])}
  say('There are more strings.',4)}
 
-/* ===== 17: credits ===== */
 const CRED=[['CAST','The Bulb · The Balloon · The Bell · The Spider'],['MORE CAST','The Fish · The Puppet · The Harp · The Star'],
- ['EXTRAS','A Ball of Yarn · A Clothesline · A Pulley · A Knot'],['MUSIC','Played by your mouse'],
+ ['EXTRAS','A Ball of Yarn · A Clothesline · A Pulley'],['MUSIC','Played by your mouse'],
  ['PHYSICS','Verlet integration, mostly'],['STRINGS','Provided by the strings'],['PULLED BY','You'],['PULLING STRINGS','Thank you for playing']];
 function startCredits(){
  begin(17,0);stuff.n=0;stuff.hs=[];stuff.tops=[];stuff.hint='Pull a string to read the credits.';
+ const base=Math.round(H*.38);
  for(let i=0;i<CRED.length;i++){
-  const x=(i+.5)*W/CRED.length,len=110+(i*41%70),r=rope(x,0,x,len,8,{pinTop:1});
-  const h=r[8];h.bead=1;h.rest=len;h.idx=i;stuff.hs.push(h);stuff.tops.push(r[0])}
+  const x=(i+.5)*W/CRED.length,len=base+(i*41%70),r=rope(x,0,x,len,12,{pinTop:1});
+  const h=r[12];h.bead=1;h.rest=len;h.idx=i;stuff.hs.push(h);stuff.tops.push(r[0])}
  say('Credits',3)}
 function endScene(){begin(18,0);c.style.cursor='none';
  later(2,()=>say('You have been pulling strings this whole time.',5));
@@ -385,7 +361,6 @@ function upd(){
  else if(ch===11)artUpdate();
  else if(ch===12)yarnUpdate();
  else if(ch===14)pulleyUpdate();
- else if(ch===15)knotUpdate();
  else if(ch===16){
   for(const h of S.hs)if(!h.used&&pulled(h,55)){
    h.used=true;h.bead=0;beep(300+S.n*50,.2,'triangle',.07);say(LINES[S.n],6);S.n++;
@@ -483,8 +458,6 @@ function draw(){
    if(p.yarn)drawYarn(p);
    if(p.crate)drawCrate(p);
    if(p.cloth!==undefined)drawCloth(p);
-   if(p.knot){g.fillStyle=ink;g.beginPath();g.arc(p.x,p.y,13,0,7);g.fill()}
-   if(p.loop){g.strokeStyle=ink;g.lineWidth=3;g.beginPath();g.arc(p.x,p.y,8,0,7);g.stroke()}
    if(p.hook){g.strokeStyle='#666';g.lineWidth=3;g.beginPath();g.arc(p.x,p.y+4,7,-.3,Math.PI+.3);g.stroke()}
    if(p.head){g.strokeStyle=ink;g.lineWidth=3;g.fillStyle=bgV>.5?'#fff':'#000';g.beginPath();g.arc(p.x,p.y,14,0,7);g.fill();g.stroke()}
    if(p.bead){g.fillStyle=ink;g.beginPath();g.arc(p.x,p.y,5,0,7);g.fill()}
@@ -510,7 +483,7 @@ function draw(){
  g.restore();
  if(msgT>0){
   g.globalAlpha=Math.min(1,msgT/30);g.textAlign='center';
-  if(ch===17){g.fillStyle='#ddd';g.font='bold 24px Georgia';g.fillText(msg,W/2,H*.62)}
+  if(ch===17){g.fillStyle='#ddd';g.font='bold 24px Georgia';g.fillText(msg,W/2,H*.82)}
   else{g.fillStyle=bgV>.5?'#555':'#999';g.font='italic 20px Georgia';g.fillText(msg,W/2,ch===18?H/2-80:H-8)}
   g.globalAlpha=1}
 }
@@ -526,8 +499,8 @@ c.addEventListener('pointermove',e=>{pos(e);if(down&&!held)tryCut();if(ch===9&&!
 const up=()=>{down=false;held=null};
 c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up);
 
-/* Jump to a chapter for testing: add #N to the URL (2-17) */
-const SEQ={0:ch0,2:startBulb,3:startPlain,4:startBalloon,5:startBell,6:startSpider,7:startFish,8:startPuppet,9:startHarp,10:startSnap,11:startArt,12:startYarn,13:startCloth,14:startPulley,15:startKnot,16:startFinale,17:startCredits};
+/* Jump to a chapter for testing: add #N to the URL (2-14, 16, 17) */
+const SEQ={0:ch0,2:startBulb,3:startPlain,4:startBalloon,5:startBell,6:startSpider,7:startFish,8:startPuppet,9:startHarp,10:startSnap,11:startArt,12:startYarn,13:startCloth,14:startPulley,16:startFinale,17:startCredits};
 (SEQ[+location.hash.slice(1)]||ch0)();
 let last=performance.now(),acc=0;
 (function frame(t){acc+=Math.min(100,t-last);last=t;while(acc>=16.67){tick();acc-=16.67}draw();requestAnimationFrame(frame)})(last);
